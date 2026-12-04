@@ -360,6 +360,14 @@ function graphexpress_render_product_price_tables() {
     }
 
     $sections = $product->get_meta('_ge_public_price_sections');
+    $config = class_exists('GE_WTP_Storefront') ? GE_WTP_Storefront::config($product->get_id()) : array();
+    if (!empty($config['elementi']) && isset($sections[0]['rows'])) {
+        foreach ($sections[0]['rows'] as $index => &$row) {
+            $option = $config['options']['s0-r' . $index . '-c1'] ?? null;
+            $row[1] = $option ? '$ ' . number_format($option['price'], 2, ',', '.') : 'Sin stock suficiente';
+        }
+        unset($row);
+    }
     $notes = $product->get_meta('_ge_public_price_notes');
     $is_wind = 0 === strpos((string)$product->get_meta('_ge_public_catalog_key'), 'windbanners-');
     if ($is_wind && is_array($notes)) {

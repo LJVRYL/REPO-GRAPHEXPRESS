@@ -266,7 +266,7 @@ final class GE_WTP_Promotional_Catalog {
         return array( array( 'title' => '', 'columns' => array( 'Variante', 'Precio unitario' ), 'rows' => $rows ) );
     }
 
-    private static function option_label( $attributes ) {
+    public static function option_label( $attributes ) {
         $parts = array();
         foreach ( $attributes as $key => $value ) {
             $label = self::attribute_label( $key );
