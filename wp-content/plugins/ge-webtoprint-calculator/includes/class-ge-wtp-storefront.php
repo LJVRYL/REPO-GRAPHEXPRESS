@@ -2,6 +2,8 @@
 
 defined('ABSPATH') || exit;
 
+require_once __DIR__ . '/class-ge-wtp-elementi-supply.php';
+
 /**
  * Convierte las listas internas del catálogo en configuraciones comprables.
  * El navegador nunca define el precio: cada alta al carrito se recalcula aquí.
@@ -17,6 +19,7 @@ final class GE_WTP_Storefront {
         add_filter('woocommerce_is_purchasable', array(__CLASS__, 'purchasable'), 9999, 2);
         add_filter('woocommerce_add_to_cart_validation', array(__CLASS__, 'admin_preview_validation'), 9999, 5);
         add_action('woocommerce_before_calculate_totals', array(__CLASS__, 'apply_cart_prices'));
+        add_action('woocommerce_check_cart_items', array('GE_WTP_Elementi_Supply', 'validate_cart'));
         add_filter('woocommerce_get_item_data', array(__CLASS__, 'cart_item_data'), 10, 2);
         add_filter('woocommerce_display_product_attributes', array(__CLASS__, 'display_roll_unit'), 10, 2);
         add_action('woocommerce_checkout_create_order_line_item', array(__CLASS__, 'order_item_data'), 10, 4);
@@ -56,7 +59,9 @@ final class GE_WTP_Storefront {
     }
 
     public static function purchasable($purchasable, $product) {
-        return self::config($product->get_id()) ? true : $purchasable;
+        $config = self::config($product->get_id());
+        if (!empty($config['elementi'])) return !empty($config['options']);
+        return $config ? true : $purchasable;
     }
 
     public static function display_roll_unit( $attributes, $product ) {
@@ -87,12 +92,16 @@ final class GE_WTP_Storefront {
         }
         remove_action('woocommerce_single_product_summary', 'woocommerce_template_single_add_to_cart', 30);
         remove_action('woocommerce_single_product_summary', 'graphexpress_quote_only_product_cta', 31);
+        if (empty($config['options'])) {
+            echo '<p class="stock out-of-stock">Sin stock suficiente para el mínimo de compra.</p>';
+            return;
+        }
         $first = reset($config['options']);
         $prints_final = class_exists('GE_WTP_Deco_Prints') && GE_WTP_Deco_Prints::manifest($product->get_id());
         $tax = $config['tax_context'] ?? array('multiplier'=>1.21,'label'=>'Total final con IVA','note'=>'');
         // Artwork prints store their final price; display its net equivalent without charging IVA twice.
         $net_multiplier = $prints_final ? (float)$tax['multiplier'] / 1.21 : 1;
-        $price_decimals = ($prints_final || !empty($config['windbanners'])) ? 2 : 0;
+        $price_decimals = ($prints_final || !empty($config['windbanners']) || !empty($config['elementi'])) ? 2 : 0;
         $minimum_quantity = max(1, isset($first['min_qty']) ? (int) $first['min_qty'] : (isset($config['min_qty']) ? (int) $config['min_qty'] : 1));
         $quantity_step = max(1, isset($first['step']) ? (int) $first['step'] : (isset($config['step']) ? (int) $config['step'] : 1));
         $mode = isset($config['mode']) ? $config['mode'] : '';
@@ -149,7 +158,7 @@ final class GE_WTP_Storefront {
             <?php endif; ?>
             <?php do_action('ge_storefront_optional_accessories', $product, $config); ?>
             <div class="ge-storefront-buy-row<?php echo !empty($config['fixed_quantity_selector']) ? ' has-fixed-quantity' : ''; ?>">
-                <?php if (!empty($config['fixed_quantity_selector'])) : ?><input type="hidden" name="quantity" value="<?php echo esc_attr($minimum_quantity); ?>" data-ge-quantity><?php else : ?><label><span>Cantidad</span><input type="number" name="quantity" min="<?php echo esc_attr($minimum_quantity); ?>" step="<?php echo esc_attr($quantity_step); ?>" value="<?php echo esc_attr($minimum_quantity); ?>" data-ge-quantity></label><?php endif; ?>
+            <?php if (!empty($config['fixed_quantity_selector'])) : ?><input type="hidden" name="quantity" value="<?php echo esc_attr($minimum_quantity); ?>" data-ge-quantity><?php else : ?><label><span>Cantidad</span><input type="number" name="quantity" min="<?php echo esc_attr($minimum_quantity); ?>" <?php if (isset($first['max_stock'])) : ?>max="<?php echo esc_attr($first['max_stock']); ?>"<?php endif; ?> step="<?php echo esc_attr($quantity_step); ?>" value="<?php echo esc_attr($minimum_quantity); ?>" data-ge-quantity></label><?php endif; ?>
                 <div class="ge-storefront-price"><small>Precio por la cantidad elegida</small><strong data-ge-price><?php echo wp_kses_post(wc_price($first['price'] * $minimum_quantity * $net_multiplier, array('decimals' => $price_decimals))); ?> + IVA</strong><span data-ge-base>Total con IVA: <?php echo wp_kses_post(wc_price($first['price'] * $minimum_quantity * $tax['multiplier'], array('decimals' => $price_decimals))); ?></span></div>
             </div>
             <?php if (!empty($tax['note'])) : ?><p class="ge-storefront-account-note"><?php echo esc_html($tax['note']); ?></p><?php endif; ?>
@@ -221,6 +230,11 @@ final class GE_WTP_Storefront {
         $quantity = !empty($selected_option['fixed_qty']) ? absint($selected_option['fixed_qty']) : (isset($_POST['quantity']) ? absint($_POST['quantity']) : $minimum_quantity);
         if ($quantity < $minimum_quantity || 0 !== (($quantity - $minimum_quantity) % $quantity_step)) {
             wc_add_notice(sprintf('La cantidad debe comenzar en %1$d y avanzar de %2$d en %2$d unidades.', $minimum_quantity, $quantity_step), 'error');
+            wp_safe_redirect(get_permalink($product_id));
+            exit;
+        }
+        if (!empty($config['elementi']) && !GE_WTP_Elementi_Supply::validate_quantity(WC()->cart, $product_id, $key, $quantity, $selected_option)) {
+            wc_add_notice('La cantidad supera el stock disponible para la variante elegida.', 'error');
             wp_safe_redirect(get_permalink($product_id));
             exit;
         }
@@ -314,7 +328,17 @@ final class GE_WTP_Storefront {
         if (is_admin() && !defined('DOING_AJAX')) {
             return;
         }
-        foreach ($cart->get_cart() as $item) {
+        foreach ($cart->get_cart() as $cart_key => $item) {
+            $key = $item['ge_configuration_key'] ?? '';
+            $config = $key !== '' ? self::config((int) ($item['product_id'] ?? 0)) : array();
+            if (!empty($config['elementi']) && isset($config['options'][$key])) {
+                $price = (float) $config['options'][$key]['price'];
+                $total = round($price * ($config['tax_context']['multiplier'] ?? 1.21), 4);
+                $cart->cart_contents[$cart_key]['ge_base_price'] = $price;
+                $cart->cart_contents[$cart_key]['ge_calculated_price'] = $total;
+                $item['data']->set_price($total);
+                continue;
+            }
             if (isset($item['ge_calculated_price']) && is_numeric($item['ge_calculated_price'])) {
                 $item['data']->set_price((float) $item['ge_calculated_price']);
             }
@@ -502,12 +526,12 @@ final class GE_WTP_Storefront {
                 }
                 unset($option);
             }
-            return $options ? array(
+            return $options ? GE_WTP_Elementi_Supply::apply($product_id, array(
                 'label' => get_post_meta($product_id, '_ge_option_label', true) ?: 'Formato y cantidad',
                 'options' => $options,
                 'min_qty' => max(1, (int) get_post_meta($product_id, '_ge_minimum_quantity', true)),
                 'step' => max(1, (int) get_post_meta($product_id, '_ge_quantity_step', true)),
-            ) : array();
+            )) : array();
         }
 
         $costs = get_post_meta($product_id, '_ge_supplier_costs', true);

@@ -67,6 +67,9 @@
             var current = Math.max(1, Number(quantity.value || minimum));
             quantity.min = String(minimum);
             quantity.step = String(step);
+            var detail = catalogOptions[option.value];
+            if (detail && detail.max_stock !== undefined) { quantity.max = String(detail.max_stock); }
+            else { quantity.removeAttribute('max'); }
             if (reset || current < minimum || (current - minimum) % step !== 0) {
                 quantity.value = String(minimum);
             }
