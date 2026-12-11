@@ -27,3 +27,114 @@
 .ge-storefront-comments textarea:focus { border-color:#6d45ef; outline:2px solid rgba(109,69,239,.12); }
 @media (max-width: 520px) { .ge-storefront-buy-row, .ge-storefront-measures, .ge-storefront-selectors { grid-template-columns: 1fr; } .ge-storefront-price { margin-top: 0; } }
 .ge-storefront-artworks{margin:20px 0;padding:18px;border:1px solid rgba(109,69,239,.2);border-radius:14px;background:#f8f6ff}.ge-storefront-artworks legend{padding:0 6px;font-weight:800;color:#17152a}.ge-storefront-artworks p{margin:0 0 12px;color:#6f6a7a}.ge-storefront-artworks label{display:flex;align-items:flex-start;gap:10px;margin:8px 0}.ge-storefront-artworks label span{display:flex;flex-direction:column}.ge-storefront-artworks label strong{font-size:12px;color:#6d45ef}.ge-storefront-account-note{margin:18px 0;padding:14px 16px;border-radius:12px;background:#f5f2ff}.ge-storefront-account-note a{font-weight:800;color:#6d45ef}
+
+/* Merchandising choices preserve the store's existing purchase controls and colors. */
+.ge-storefront-merchandising .ge-storefront-selectors {
+    grid-template-columns: 1fr;
+    gap: 16px;
+}
+.ge-storefront-merchandising .ge-merch-native-enhanced,
+.ge-storefront-merchandising .ge-merch-choice-list > label[hidden] {
+    display: none;
+}
+.ge-storefront-merchandising .ge-merch-choices {
+    margin: 0;
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+}
+.ge-storefront-merchandising .ge-merch-choices legend {
+    margin-bottom: 8px;
+    padding: 0;
+    color: #171b2d;
+    font-size: .875rem;
+    font-weight: 750;
+}
+.ge-merch-choice-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.ge-merch-choice-list > label {
+    display: inline-flex;
+    position: relative;
+    margin: 0;
+}
+.ge-merch-choice-list input {
+    position: absolute;
+    opacity: 0;
+    inline-size: 1px;
+    block-size: 1px;
+}
+.ge-merch-choice-chip {
+    display: inline-flex;
+    min-block-size: 44px;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border: 1px solid #d8dce5;
+    border-radius: 9px;
+    background: #fff;
+    color: #171b2d;
+    cursor: pointer;
+    font-size: .875rem;
+    font-weight: 650;
+    line-height: 1.3;
+}
+.ge-merch-choice-chip:hover {
+    border-color: #6d45ef;
+}
+.ge-merch-choice-list input:checked + .ge-merch-choice-chip {
+    border-color: #6d45ef;
+    background: #f1ebff;
+    color: #39217d;
+    box-shadow: inset 0 0 0 1px #6d45ef;
+}
+.ge-merch-choice-list input:focus-visible + .ge-merch-choice-chip {
+    outline: 2px solid #6d45ef;
+    outline-offset: 3px;
+}
+.ge-merch-choice-swatch {
+    flex: none;
+    inline-size: 15px;
+    block-size: 15px;
+    border: 1px solid #0004;
+    border-radius: 50%;
+}
+
+.ge-merch-gallery .slider-for > .product-image-item[hidden] {
+    display: none !important;
+}
+.ge-merch-gallery .slider-for > .product-image-item.ge-merch-active-image {
+    display: block !important;
+}
+.ge-merch-thumbnails {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 5px;
+    margin-block-start: 12px;
+    scrollbar-width: thin;
+}
+.ge-merch-thumbnails > button {
+    flex: 0 0 72px;
+    padding: 4px;
+    border: 1px solid var(--ge-merch-line, #d8dce5);
+    border-radius: 9px;
+    background: #fff;
+}
+.ge-merch-thumbnails > button[aria-pressed="true"] {
+    border-color: var(--ge-merch-accent, #6d45ef);
+    box-shadow: inset 0 0 0 1px var(--ge-merch-accent, #6d45ef);
+}
+.ge-merch-thumbnails > button:focus-visible {
+    outline: 2px solid var(--ge-merch-accent, #6d45ef);
+    outline-offset: 2px;
+}
+.ge-merch-thumbnails img {
+    display: block;
+    aspect-ratio: 1;
+    inline-size: 100%;
+    block-size: auto;
+    object-fit: contain;
+}
