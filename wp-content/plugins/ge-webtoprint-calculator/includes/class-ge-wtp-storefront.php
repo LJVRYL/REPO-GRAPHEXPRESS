@@ -2,6 +2,17 @@
 
 defined('ABSPATH') || exit;
 
+// Keep the storefront extensions installed on Graphex available to this configurator.
+if (is_readable(__DIR__ . '/class-ge-wtp-folded-flyers.php')) {
+    require_once __DIR__ . '/class-ge-wtp-folded-flyers.php';
+}
+if (is_readable(__DIR__ . '/class-ge-wtp-flyer-photos.php')) {
+    require_once __DIR__ . '/class-ge-wtp-flyer-photos.php';
+}
+if (is_readable(__DIR__ . '/class-ge-wtp-google-product-reviews.php')) {
+    require_once __DIR__ . '/class-ge-wtp-google-product-reviews.php';
+}
+
 /**
  * Convierte las listas internas del catálogo en configuraciones comprables.
  * El navegador nunca define el precio: cada alta al carrito se recalcula aquí.
@@ -477,6 +488,12 @@ final class GE_WTP_Storefront {
     }
 
     public static function config($product_id) {
+        if (class_exists('GE_WTP_Folded_Flyers')) {
+            $folded = GE_WTP_Folded_Flyers::config($product_id);
+            if (null !== $folded) {
+                return $folded;
+            }
+        }
         if (class_exists('GE_WTP_Windbanners_Catalog')) {
             $wind=GE_WTP_Windbanners_Catalog::storefront_config($product_id);
             if (null!==$wind) { return $wind; }
