@@ -2,6 +2,17 @@
 
 defined('ABSPATH') || exit;
 
+// Keep the storefront extensions installed on Graphex available to this configurator.
+if (is_readable(__DIR__ . '/class-ge-wtp-folded-flyers.php')) {
+    require_once __DIR__ . '/class-ge-wtp-folded-flyers.php';
+}
+if (is_readable(__DIR__ . '/class-ge-wtp-flyer-photos.php')) {
+    require_once __DIR__ . '/class-ge-wtp-flyer-photos.php';
+}
+if (is_readable(__DIR__ . '/class-ge-wtp-google-product-reviews.php')) {
+    require_once __DIR__ . '/class-ge-wtp-google-product-reviews.php';
+}
+
 /**
  * Convierte las listas internas del catálogo en configuraciones comprables.
  * El navegador nunca define el precio: cada alta al carrito se recalcula aquí.
@@ -87,6 +98,7 @@ final class GE_WTP_Storefront {
         }
         remove_action('woocommerce_single_product_summary', 'woocommerce_template_single_add_to_cart', 30);
         remove_action('woocommerce_single_product_summary', 'graphexpress_quote_only_product_cta', 31);
+        $config = self::merchandising_selectors($product->get_id(), $config);
         $first = reset($config['options']);
         $prints_final = class_exists('GE_WTP_Deco_Prints') && GE_WTP_Deco_Prints::manifest($product->get_id());
         $tax = $config['tax_context'] ?? array('multiplier'=>1.21,'label'=>'Total final con IVA','note'=>'');
@@ -104,7 +116,7 @@ final class GE_WTP_Storefront {
         $upload_description = !empty($config['upload_description']) ? $config['upload_description'] : 'Subí los originales al almacenamiento privado del VPS. Quedarán vinculados a este producto y a tu pedido.';
         $upload_hint = !empty($config['upload_hint']) ? $config['upload_hint'] : '';
         ?>
-        <form class="ge-storefront-config" method="post" enctype="multipart/form-data" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" data-ge-storefront data-net-multiplier="<?php echo esc_attr($net_multiplier); ?>" data-tax-multiplier="<?php echo esc_attr($tax['multiplier']); ?>" data-price-decimals="<?php echo esc_attr($price_decimals); ?>" data-options="<?php echo esc_attr(wp_json_encode($config['options'])); ?>" data-option-map="<?php echo esc_attr(wp_json_encode(isset($config['option_map']) ? $config['option_map'] : array())); ?>" data-roll-widths="<?php echo esc_attr(wp_json_encode($config['roll_widths_cm'] ?? array())); ?>">
+        <form class="ge-storefront-config<?php echo !empty($config['merchandising_choices']) ? ' ge-storefront-merchandising' : ''; ?>" method="post" enctype="multipart/form-data" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" data-ge-storefront data-net-multiplier="<?php echo esc_attr($net_multiplier); ?>" data-tax-multiplier="<?php echo esc_attr($tax['multiplier']); ?>" data-price-decimals="<?php echo esc_attr($price_decimals); ?>" data-options="<?php echo esc_attr(wp_json_encode($config['options'])); ?>" data-option-map="<?php echo esc_attr(wp_json_encode(isset($config['option_map']) ? $config['option_map'] : array())); ?>" data-roll-widths="<?php echo esc_attr(wp_json_encode($config['roll_widths_cm'] ?? array())); ?>">
             <input type="hidden" name="action" value="<?php echo esc_attr(self::ACTION); ?>">
             <input type="hidden" name="product_id" value="<?php echo esc_attr($product->get_id()); ?>">
             <?php wp_nonce_field(self::ACTION . '_' . $product->get_id(), 'ge_store_nonce'); ?>
@@ -118,7 +130,9 @@ final class GE_WTP_Storefront {
                         <label class="ge-storefront-field">
                             <span><?php echo esc_html($selector['label']); ?></span>
                             <select data-ge-selector="<?php echo esc_attr($selector['key']); ?>" required>
-                                <?php foreach ($selector['options'] as $value => $label) : ?><option value="<?php echo esc_attr($value); ?>"><?php echo esc_html($label); ?></option><?php endforeach; ?>
+                                <?php foreach ($selector['options'] as $value => $label) : ?>
+                                    <option value="<?php echo esc_attr($value); ?>" <?php selected($selector['initial'] ?? '', $value); ?>><?php echo esc_html($label); ?></option>
+                                <?php endforeach; ?>
                             </select>
                         </label>
                     <?php endforeach; ?>
@@ -474,6 +488,12 @@ final class GE_WTP_Storefront {
     }
 
     public static function config($product_id) {
+        if (class_exists('GE_WTP_Folded_Flyers')) {
+            $folded = GE_WTP_Folded_Flyers::config($product_id);
+            if (null !== $folded) {
+                return $folded;
+            }
+        }
         if (class_exists('GE_WTP_Windbanners_Catalog')) {
             $wind=GE_WTP_Windbanners_Catalog::storefront_config($product_id);
             if (null!==$wind) { return $wind; }
@@ -528,6 +548,79 @@ final class GE_WTP_Storefront {
             return self::rigid_sheet_selectors($product_id, $config);
         }
         return array();
+    }
+
+
+    /** Split promotional price-table rows into choices without changing the source option keys. */
+    private static function merchandising_selectors($product_id, $config) {
+        $catalog_key = (string) get_post_meta($product_id, '_ge_public_catalog_key', true);
+        if (0 !== strpos($catalog_key, 'marketing-promotional-') || !empty($config['selectors'])) {
+            return $config;
+        }
+
+        $rows = array();
+        $fields = array();
+        foreach ($config['options'] as $key => $option) {
+            $row = array();
+            foreach (explode(' · ', $option['label']) as $part) {
+                if ('Precio unitario' === $part) {
+                    continue;
+                }
+                $pair = array_map('trim', explode(': ', $part, 2));
+                $axis = sanitize_title($pair[0]);
+                if (2 !== count($pair) || '' === $axis || '' === $pair[1] || isset($row[$axis])) {
+                    return $config;
+                }
+
+                // Opaque values keep the separators in human labels out of the combination key.
+                $value = 'v-' . md5($pair[1]);
+                $row[$axis] = $value;
+                if (!isset($fields[$axis])) {
+                    $fields[$axis] = array('key' => $axis, 'label' => $pair[0], 'options' => array());
+                }
+                $label = $pair[1];
+                if ('personalizacion' === $axis) {
+                    $wording = array(
+                        'sin-personalizacion' => 'Sin personalización',
+                        'personalizacion-full-color' => 'Full color',
+                        'sin-personalizacion-sublimable' => 'Sin personalización (sublimable)',
+                    );
+                    $label = $wording[sanitize_title($label)] ?? $label;
+                }
+                $fields[$axis]['options'][$value] = $label;
+            }
+            if (!$row) {
+                return $config;
+            }
+            $rows[$key] = $row;
+        }
+
+        $map = array();
+        foreach ($rows as $key => $row) {
+            $parts = array();
+            foreach ($fields as $axis => &$field) {
+                if (!isset($row[$axis])) {
+                    $field['options']['not-applicable'] = 'No aplica';
+                }
+                $parts[] = $row[$axis] ?? 'not-applicable';
+            }
+            unset($field);
+            $combination = implode('|', $parts);
+            if (isset($map[$combination])) {
+                return $config;
+            }
+            $map[$combination] = $key;
+        }
+
+        $initial_values = explode('|', (string) array_key_first($map));
+        $config['selectors'] = array_values($fields);
+        foreach ($config['selectors'] as $index => &$selector) {
+            $selector['initial'] = $initial_values[$index];
+        }
+        unset($selector);
+        $config['option_map'] = $map;
+        $config['merchandising_choices'] = true;
+        return $config;
     }
 
     /** Present independent sheet choices without rebuilding native prices or option keys. */

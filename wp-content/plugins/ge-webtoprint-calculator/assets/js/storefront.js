@@ -29,6 +29,71 @@
         var r2Status = form.querySelector('[data-ge-r2-status]');
         var uploadProgress = form.querySelector('[data-ge-upload-progress]');
         var submitButton = form.querySelector('.ge-storefront-submit');
+
+        function merchandiseChoices(field, index) {
+        if (!form.classList || !form.classList.contains('ge-storefront-merchandising') || field.options.length > 12) { return null; }
+            var nativeField = field.closest('label');
+            var caption = nativeField && nativeField.querySelector('span');
+            if (!caption) { return null; }
+
+            var colors = {
+                'amarillo': '#f6c644', 'azul': '#3082de', 'azul francia': '#224cc9', 'azul marino': '#142848',
+                'blanco': '#fff', 'celeste': '#8fd0f3', 'gris': '#858995', 'natural': '#e6d6ba',
+                'naranja': '#e97636', 'negro': '#21232b', 'plateado': '#bcc3cc', 'rojo': '#d44349',
+                'rosa': '#ec9eb6', 'tostado': '#aa8561', 'verde': '#348357', 'verde ingles': '#1e493b',
+                'violeta': '#7652b0'
+            };
+            var group = document.createElement('fieldset');
+            group.className = 'ge-merch-choices';
+            var legend = document.createElement('legend');
+            legend.textContent = caption.textContent;
+            group.appendChild(legend);
+
+            var list = document.createElement('div');
+            list.className = 'ge-merch-choice-list';
+            group.appendChild(list);
+            var entries = Array.prototype.map.call(field.options, function (option) {
+                var label = document.createElement('label');
+                var input = document.createElement('input');
+                input.type = 'radio';
+                input.name = 'ge_merch_choice_' + index;
+                input.value = option.value;
+                label.appendChild(input);
+
+                var chip = document.createElement('span');
+                chip.className = 'ge-merch-choice-chip';
+                var colorName = option.textContent.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                if (field.dataset.geSelector === 'color' && Object.prototype.hasOwnProperty.call(colors, colorName)) {
+                    var swatch = document.createElement('span');
+                    swatch.className = 'ge-merch-choice-swatch';
+                    swatch.setAttribute('aria-hidden', 'true');
+                    swatch.style.backgroundColor = colors[colorName];
+                    chip.appendChild(swatch);
+                }
+                chip.appendChild(document.createTextNode(option.textContent.trim()));
+                label.appendChild(chip);
+                list.appendChild(label);
+
+                input.addEventListener('change', function () {
+                    if (input.checked && !option.disabled) {
+                        field.value = option.value;
+                        field.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                });
+                return { label: label, input: input, option: option };
+            });
+
+            nativeField.classList.add('ge-merch-native-enhanced');
+            nativeField.after(group);
+            return function () {
+                entries.forEach(function (entry) {
+                    entry.label.hidden = entry.option.hidden;
+                    entry.input.disabled = entry.option.disabled;
+                    entry.input.checked = field.value === entry.option.value;
+                });
+            };
+        }
+        var syncMerchandise = selectors.map(merchandiseChoices).filter(Boolean);
         function refreshSelectors() {
             if (!selectors.length) { return; }
             selectors.forEach(function (field, fieldIndex) {
@@ -50,6 +115,7 @@
                 var wrapper = field.closest('label');
                 if (wrapper) { wrapper.hidden = field.value === '__none__'; }
             });
+            syncMerchandise.forEach(function (sync) { sync(); });
             var combination = selectors.map(function (field) { return field.value; }).join('|');
             if (optionMap[combination] && select.querySelector('option[value="' + optionMap[combination] + '"]')) {
                 select.value = optionMap[combination];
@@ -203,5 +269,55 @@
         refreshSelectors();
         applyQuantityRule(false);
         update();
+        if (form.classList && form.classList.contains('ge-storefront-merchandising')) {
+            improveMerchandiseGallery(form);
+        }
     });
+
+    function improveMerchandiseGallery(configurator) {
+        var product = configurator.closest('.product');
+        var gallery = product && product.querySelector('.woocommerce-product-gallery, .product-images-wrap');
+        var slider = gallery && gallery.querySelector('.slider-for');
+        if (!slider || slider.classList.contains('slick-initialized') || gallery.querySelector('.ge-merch-thumbnails')) { return; }
+
+        var slides = Array.prototype.filter.call(slider.children, function (slide) {
+            var image = slide.querySelector('img');
+            return slide.classList.contains('product-image-item') && image && image.getAttribute('src');
+        });
+        if (slides.length < 2) { return; }
+
+        var thumbnails = document.createElement('div');
+        thumbnails.className = 'ge-merch-thumbnails';
+        thumbnails.setAttribute('role', 'group');
+        thumbnails.setAttribute('aria-label', 'Fotos del producto');
+        var buttons = slides.map(function (slide, index) {
+            var featured = slide.querySelector('img');
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('aria-label', 'Ver foto ' + (index + 1) + ' de ' + slides.length);
+            var image = document.createElement('img');
+            image.src = featured.currentSrc || featured.getAttribute('src');
+            image.alt = '';
+            image.loading = 'lazy';
+            image.width = 72;
+            image.height = 72;
+            button.appendChild(image);
+            button.addEventListener('click', function () { show(index); });
+            thumbnails.appendChild(button);
+            return button;
+        });
+
+        function show(index) {
+            slides.forEach(function (slide, slideIndex) {
+                var selected = index === slideIndex;
+                slide.hidden = !selected;
+                slide.classList.toggle('ge-merch-active-image', selected);
+                buttons[slideIndex].setAttribute('aria-pressed', String(selected));
+            });
+        }
+
+        gallery.classList.add('ge-merch-gallery');
+        gallery.appendChild(thumbnails);
+        show(0);
+    }
 }());
