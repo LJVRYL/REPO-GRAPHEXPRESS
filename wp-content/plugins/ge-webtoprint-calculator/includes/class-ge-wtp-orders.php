@@ -269,12 +269,13 @@ final class GE_WTP_Orders {
 
         $orders = wc_get_orders(
             array(
+                'type'    => 'shop_order',
                 'limit'   => absint( $limit ),
                 'orderby' => 'date',
                 'order'   => 'DESC',
                 'status'  => array_values( array_diff( array_keys( wc_get_order_statuses() ), array( 'wc-checkout-draft' ) ) ),
             )
         );
-        return array_values( array_filter( $orders, function ( $order ) { return 'yes' !== $order->get_meta( '_ge_commercial_payment_order', true ); } ) );
+        return array_values( array_filter( $orders, function ( $order ) { return $order instanceof WC_Order && 'yes' !== $order->get_meta( '_ge_commercial_payment_order', true ); } ) );
     }
 }
