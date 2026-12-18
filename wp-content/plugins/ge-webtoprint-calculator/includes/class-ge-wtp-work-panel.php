@@ -80,9 +80,9 @@ final class GE_WTP_Work_Panel {
         if(!self::accessible())return array();
         $rows=array();$actor=get_current_user_id();$represented_quotes=array();$represented_requests=array();
         if(self::allowed('orders')||self::allowed('production')){
-            $ids=wc_get_orders(array('limit'=>-1,'return'=>'ids','orderby'=>'modified','order'=>'DESC'));
+            $ids=wc_get_orders(array('type'=>'shop_order','limit'=>-1,'return'=>'ids','orderby'=>'modified','order'=>'DESC'));
             foreach($ids as $id){
-                $order=wc_get_order($id);if(!$order||'yes'===$order->get_meta('_ge_commercial_payment_order',true))continue;
+                $order=wc_get_order($id);if(!($order instanceof WC_Order)||'yes'===$order->get_meta('_ge_commercial_payment_order',true))continue;
                 $legacy_quote=class_exists('GE_WTP_Customer_Quotes')&&(GE_WTP_Customer_Quotes::is_quote_order($order)||$order->get_meta('_ge_quote_only',true)==='yes');
                 if($legacy_quote&&!self::allowed('quotes'))continue;
                 $row=self::order_row($order);
