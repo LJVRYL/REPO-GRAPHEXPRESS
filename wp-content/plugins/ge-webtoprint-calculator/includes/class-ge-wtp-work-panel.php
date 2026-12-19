@@ -36,7 +36,7 @@ final class GE_WTP_Work_Panel {
             if ( $key && ! self::allowed( $key ) ) { continue; }
             $args = $key ? array('tipo'=>$key) : array();
             // Keep search and active/closed scope while changing only the stage.
-            foreach ( array('buscar','estado') as $param ) { if ( !empty($_GET[$param]) ) { $args[$param]=sanitize_text_field(wp_unslash($_GET[$param])); } }
+            foreach ( array('buscar','estado','cobro','demora') as $param ) { if ( !empty($_GET[$param]) ) { $args[$param]=sanitize_text_field(wp_unslash($_GET[$param])); } }
             echo '<a'.($active===$key?' aria-current="page"':'').' href="'.esc_url(self::url($args)).'">'.esc_html($label).'</a>';
         }
         echo '</nav>';
@@ -54,6 +54,13 @@ final class GE_WTP_Work_Panel {
         $names=array(); foreach((array)$items as $item) { $title=is_object($item)?$item->get_name():($item['title']??$item['name']??''); if($title)$names[]=$title; }
         return implode(' · ',array_slice($names,0,2)).(count($names)>2?' · +'.(count($names)-2).' productos':'');
     }
+    public static function payment_state($order) {
+        if (in_array($order->get_status(),array('cancelled','failed','refunded','checkout-draft','draft','pending','ge-quote','quote'),true) || GE_WTP_Customer_Quotes::is_quote_order($order) || $order->get_meta('_ge_commercial_payment_order')==='yes' || $order->get_meta('_ge_financial_parent_order_id')) return 'excluded';
+        $due=$order->get_meta('_ge_amount_due_cents',true);
+        if($due==='')return $order->get_meta('_ge_payment_state',true)==='paid'?'paid':'unknown';
+        return (int)$due>0?'due':'paid';
+    }
+    public static function finance_visible() { return current_user_can('ge_view_finance') || current_user_can('manage_options'); }
     private static function order_row( $order ) {
         $stage=GE_WTP_Order_Lifecycle::stage($order);
         $operational=array('production'=>'produccion','ready'=>'listo')[$order->get_meta('_ge_production_status',true)]??'';
@@ -74,7 +81,10 @@ final class GE_WTP_Work_Panel {
             $owner = 'Graph Express';
         }
         $status = $operationally_closed && 'entregado' !== $stage ? 'Cerrado' : GE_WTP_Order_Lifecycle::label($order);
-        return array('key'=>'order:'.$order->get_id(),'kind'=>$kind,'order_id'=>$order->get_id(),'customer_id'=>(int)$order->get_customer_id(),'reference'=>'#'.$order->get_order_number(),'customer'=>self::customer($order->get_customer_id(),$order->get_formatted_billing_full_name()),'title'=>($order->get_meta('_ge_work_label',true)?$order->get_meta('_ge_work_label',true).' · ':'').self::item_title($order->get_items()),'status'=>$status,'next'=>$next,'owner'=>$owner,'closed'=>$closed,'updated'=>$date?$date->getTimestamp():0,'version'=>(int)$order->get_meta('_ge_commercial_quote_version',true),'quote_id'=>(int)$order->get_meta('_ge_commercial_quote_id',true),'request_id'=>0,'url'=>GE_WTP_Staff_Portal::portal_url($target,array('order_id'=>$order->get_id())));
+        $payment=self::finance_visible()?self::payment_state($order):'excluded';
+        $promised=$order->get_meta('_ge_production_promised_date',true);
+        $late=!$closed && $stage!=='listo' && preg_match('/^\d{4}-\d{2}-\d{2}$/',(string)$promised) && $promised<wp_date('Y-m-d');
+        return array('payment'=>$payment,'due_cents'=>$payment==='due'?(int)$order->get_meta('_ge_amount_due_cents',true):0,'currency'=>$order->get_currency(),'late'=>(bool)$late,'promised'=>$promised,'key'=>'order:'.$order->get_id(),'kind'=>$kind,'order_id'=>$order->get_id(),'customer_id'=>(int)$order->get_customer_id(),'reference'=>'#'.$order->get_order_number(),'customer'=>self::customer($order->get_customer_id(),$order->get_formatted_billing_full_name()),'title'=>($order->get_meta('_ge_work_label',true)?$order->get_meta('_ge_work_label',true).' · ':'').self::item_title($order->get_items()),'status'=>$status,'next'=>$next,'owner'=>$owner,'closed'=>$closed,'updated'=>$date?$date->getTimestamp():0,'version'=>(int)$order->get_meta('_ge_commercial_quote_version',true),'quote_id'=>(int)$order->get_meta('_ge_commercial_quote_id',true),'request_id'=>0,'url'=>GE_WTP_Staff_Portal::portal_url($target,array('order_id'=>$order->get_id())));
     }
     public static function rows() {
         if(!self::accessible())return array();
@@ -124,33 +134,52 @@ final class GE_WTP_Work_Panel {
         uasort($rows,static function($a,$b){return $b['updated']<=>$a['updated'] ?: strcmp($a['key'],$b['key']);});
         return array_values($rows);
     }
-    public static function filter( $rows, $type, $scope, $query ) {
-        return array_values(array_filter($rows,static function($r)use($type,$scope,$query){
+    public static function filter( $rows, $type, $scope, $query, $payment = '', $late = false ) {
+        return array_values(array_filter($rows,static function($r)use($type,$scope,$query,$payment,$late){
+            if($payment && ($r['payment']??'excluded')!==$payment)return false;
+            if($late && empty($r['late']))return false;
             if($type&&$r['kind']!==$type)return false;
             if('active'===$scope&&$r['closed']||'closed'===$scope&&!$r['closed'])return false;
             $haystack=$r['reference'].' '.$r['customer'].' '.$r['title'].' '.$r['status'].' '.$r['owner'].' '.$r['order_id'].' '.$r['quote_id'].' '.$r['request_id'];
             return !$query||false!==mb_stripos($haystack,$query);
         }));
     }
+    private static function state_badges($row) {
+        $html='';$p=$row['payment']??'excluded';
+        if(self::finance_visible() && $p!=='excluded'){
+            $label=array('due'=>'Por cobrar: '.($row['currency']??'ARS').' '.number_format(($row['due_cents']??0)/100,2,',','.'),'paid'=>'Cobrado completo','unknown'=>'Sin saldo registrado')[$p]??'';
+            $html.='<span class="ge-work-state '.esc_attr($p).'">'.esc_html($label).'</span>';
+        }
+        if(!empty($row['late']))$html.='<span class="ge-work-state delayed">Demorado · entrega '.esc_html(GE_WTP_Production::date_label_public($row['promised'])).'</span>';
+        return $html;
+    }
     public static function render( $section ) {
         $type='jobs'===$section?sanitize_key($_GET['tipo']??''):$section;
         if($type&&!isset(self::sections()[$type]))$type='';
         if($type&&!self::allowed($type)){echo '<p>Tu rol no tiene acceso a esta etapa.</p>';return;}
-        $scope=sanitize_key($_GET['estado']??'active');if(!in_array($scope,array('active','closed','all'),true))$scope='active';
-        $query=mb_substr(sanitize_text_field(wp_unslash($_GET['buscar']??'')),0,120);$rows=self::rows();$filtered=self::filter($rows,$type,$scope,$query);
+        $payment=self::finance_visible()?sanitize_key($_GET['cobro']??''):'';if(!in_array($payment,array('due','paid','unknown'),true))$payment='';$late=($_GET['demora']??'')==='1';
+        $scope=sanitize_key($_GET['estado']??($payment?'all':'active'));if(!in_array($scope,array('active','closed','all'),true))$scope='active';
+        $query=mb_substr(sanitize_text_field(wp_unslash($_GET['buscar']??'')),0,120);$rows=self::rows();$filtered=self::filter($rows,$type,$scope,$query,$payment,$late);
+        echo '<style>.ge-work-row.has-due{border-left:5px solid #15803d;background:#f0fdf4}.ge-work-row.has-paid{border-left:5px solid #1d4ed8;background:#eff6ff}.ge-work-row.has-unknown{border-left:5px solid #a16207;background:#fffbeb}.ge-work-row.is-delayed{border-left-color:#b91c1c;background:#fff1f2}.ge-work-state{display:inline-block!important;width:fit-content;padding:5px 9px;border-radius:7px;font-size:.85rem!important;font-weight:600;margin:5px 0;line-height:1.4}.ge-work-state.due{color:#166534;background:#dcfce7}.ge-work-state.paid{color:#1e40af;background:#dbeafe}.ge-work-state.unknown{color:#854d0e;background:#fef3c7}.ge-work-state.delayed{color:#991b1b;background:#fee2e2}.ge-work-legend{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.ge-work-filters select{min-height:44px;max-width:100%}.ge-work-legend a{padding:10px 12px;min-height:44px;box-sizing:border-box}.ge-work-state:focus-visible,.ge-work-legend a:focus-visible{outline:3px solid #182742;outline-offset:3px}</style>';
+        echo '<nav class="ge-work-legend" aria-label="Estados del trabajo">';
+        if(self::finance_visible())foreach(array('due'=>'Por cobrar','unknown'=>'Sin saldo registrado','paid'=>'Cobrado completo') as $v=>$label)echo '<a class="ge-work-state '.esc_attr($v).'" href="'.esc_url(self::url(array('estado'=>'all','cobro'=>$v))).'">'.esc_html($label).'</a>';
+        echo '<a class="ge-work-state delayed" href="'.esc_url(self::url(array('estado'=>'active','demora'=>1))).'">Demorados</a></nav>';
         $page=max(1,absint($_GET['pagina']??1));$pages=max(1,(int)ceil(count($filtered)/25));$page=min($page,$pages);
         echo '<section class="ge-work-panel"><form class="ge-work-filters" action="'.esc_url(self::url()).'" method="get"><input type="hidden" name="section" value="jobs"><input type="hidden" name="tipo" value="'.esc_attr($type).'"><label>Buscar un trabajo<input type="search" name="buscar" value="'.esc_attr($query).'" placeholder="Cliente, número o producto" maxlength="120"></label><label>Mostrar<select name="estado">';
         foreach(array('active'=>'En curso','closed'=>'Cerrados / entregados','all'=>'Todos los estados') as $value=>$label){echo '<option value="'.esc_attr($value).'"'.selected($scope,$value,false).'>'.esc_html($label).'</option>';}
-        echo '</select></label><button class="ge-staff-button" type="submit">Aplicar filtros</button><a class="ge-work-reset" href="'.esc_url(self::url($type?array('tipo'=>$type):array())).'">Limpiar</a></form>';
+        echo '</select></label>';
+        if(self::finance_visible()){echo '<label>Cobro<select name="cobro">';foreach(array(''=>'Todos los cobros','due'=>'Por cobrar','unknown'=>'Sin saldo registrado','paid'=>'Cobrado completo') as $v=>$label)echo '<option value="'.esc_attr($v).'"'.selected($payment,$v,false).'>'.esc_html($label).'</option>';echo '</select></label>';}
+        echo '<label>Entrega<select name="demora"><option value="">Todas</option><option value="1"'.selected($late,true,false).'>Solo demorados</option></select></label>';
+        echo '<button class="ge-staff-button type="submit">Aplicar filtros</button><a class="ge-work-reset" href="'.esc_url(self::url($type?array('tipo'=>$type):array())).'">Limpiar</a></form>';
         echo '<div class="ge-work-results"><h2>'.esc_html($type?self::sections()[$type]:'Todos los trabajos').'</h2><span>'.esc_html(count($filtered)).' trabajo(s) · '.esc_html(array('active'=>'en curso','closed'=>'cerrados / entregados','all'=>'todos los estados')[$scope]).'</span></div>';
         if(!$filtered){echo '<div class="ge-work-empty"><h3>No hay trabajos con estos filtros</h3><p>Probá otro cliente o número, cambiá el estado o volvé a todos los trabajos.</p><a class="ge-staff-button is-secondary" href="'.esc_url(self::url(array('estado'=>'all'))).'">Ver todos los trabajos</a></div>';}
         else{
             echo '<div class="ge-work-table" role="table" aria-label="Trabajos y próxima acción"><div class="ge-work-table-head" role="row"><span role="columnheader">Trabajo / cliente</span><span role="columnheader">Etapa / estado</span><span role="columnheader">Próxima acción</span><span role="columnheader">Actualizado</span><span role="columnheader">Abrir</span></div>';
             foreach(array_slice($filtered,($page-1)*25,25) as $r){
-                echo '<article class="ge-work-row" role="row"><div role="cell"><strong>'.esc_html($r['reference']).'</strong><span>'.esc_html($r['customer']).'</span><small>'.esc_html($r['title']).'</small>';if($r['version'])echo '<small>Versión '.esc_html($r['version']).($r['order_id']?' conservada':'').'</small>';echo '</div><div role="cell"><span class="ge-work-stage">'.esc_html(self::sections()[$r['kind']]).'</span><strong>'.esc_html($r['status']).'</strong></div><div role="cell"><span>'.esc_html($r['next']).'</span><small>'.esc_html($r['owner']).'</small></div><div role="cell"><time datetime="'.esc_attr(gmdate('c',$r['updated'])).'">'.esc_html(wp_date('d/m/Y',$r['updated'])).'</time></div><div role="cell"><a class="ge-staff-button is-secondary" aria-label="Abrir '.esc_attr($r['reference']).'" href="'.esc_url($r['url']).'">Abrir trabajo →</a></div></article>';
+                echo '<article class="ge-work-row has-'.esc_attr($r['payment']??'none').(!empty($r['late'])?' is-delayed':'').'" role="row"><div role="cell"><strong>'.esc_html($r['reference']).'</strong><span>'.esc_html($r['customer']).'</span><small>'.esc_html($r['title']).'</small>';if($r['version'])echo '<small>Versión '.esc_html($r['version']).($r['order_id']?' conservada':'').'</small>';echo '</div><div role="cell"><span class="ge-work-stage">'.esc_html(self::sections()[$r['kind']]).'</span><strong>'.esc_html($r['status']).'</strong>'.self::state_badges($r).'</div><div role="cell"><span>'.esc_html($r['next']).'</span><small>'.esc_html($r['owner']).'</small></div><div role="cell"><time datetime="'.esc_attr(gmdate('c',$r['updated'])).'">'.esc_html(wp_date('d/m/Y',$r['updated'])).'</time></div><div role="cell"><a class="ge-staff-button is-secondary" aria-label="Abrir '.esc_attr($r['reference']).'" href="'.esc_url($r['url']).'">Abrir trabajo →</a></div></article>';
             }
             echo '</div>';
-            if($pages>1){echo '<nav class="ge-work-pagination" aria-label="Páginas de trabajos">';foreach(array($page-1=>'← Anterior',$page+1=>'Siguiente →') as $p=>$label){if($p<1||$p>$pages)continue;echo '<a class="ge-staff-button is-secondary" href="'.esc_url(self::url(array('tipo'=>$type,'estado'=>$scope,'buscar'=>$query,'pagina'=>$p))).'">'.esc_html($label).'</a>';}echo '<span>Página '.esc_html($page).' de '.esc_html($pages).'</span></nav>';}
+            if($pages>1){echo '<nav class="ge-work-pagination" aria-label="Páginas de trabajos">';foreach(array($page-1=>'← Anterior',$page+1=>'Siguiente →') as $p=>$label){if($p<1||$p>$pages)continue;echo '<a class="ge-staff-button is-secondary" href="'.esc_url(self::url(array('tipo'=>$type,'estado'=>$scope,'buscar'=>$query,'cobro'=>$payment,'demora'=>$late?'1':'','pagina'=>$p))).'">'.esc_html($label).'</a>';}echo '<span>Página '.esc_html($page).' de '.esc_html($pages).'</span></nav>';}
         }
         echo '<p class="ge-work-note">Cada trabajo aparece en su etapa actual. Al abrirlo podés consultar su solicitud, presupuesto, pedido y archivos vinculados.</p></section>';
     }
