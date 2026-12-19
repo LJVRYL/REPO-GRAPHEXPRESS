@@ -103,6 +103,30 @@ final class GE_WTP_Customer_Workspace {
         } elseif ( 'payment_policy' === $section ) {
             $saved = GE_WTP_Payment_Policy::save_customer( $id, GE_WTP_Payment_Policy::input(), get_current_user_id() );
             if ( is_wp_error( $saved ) ) { wp_die( esc_html( $saved->get_error_message() ), '', array( 'response' => 400 ) ); }
+        } elseif ( 'favorites' === $section ) {
+            $org = get_user_meta( $id, '_ge_organization_id', true );
+            if ( ( class_exists( 'GE_Organization_Runtime' ) && ! GE_Organization_Runtime::allowed( 'customers', true, get_current_user_id() ) )
+                || ( $org && ( ! class_exists( 'GE_Organization' ) || GE_Organization::PRIMARY !== $org ) )
+                || user_can( $id, 'manage_options' ) || user_can( $id, 'manage_woocommerce' ) || user_can( $id, 'ge_manage_operations' ) ) {
+                wp_die( 'Acceso denegado.', '', array( 'response' => 403 ) );
+            }
+            $ref = $text( 'product_ref' );
+            $pid = ctype_digit( $ref ) ? absint( $ref ) : wc_get_product_id_by_sku( $ref );
+            $product = $pid ? wc_get_product( $pid ) : false;
+            if ( ! $product || 'product' !== get_post_type( $pid ) || 'publish' !== $product->get_status() || 'yes' === $product->get_meta( '_ge_markcom_only' ) || 'hidden' === $product->get_catalog_visibility() || post_password_required( $pid ) ) {
+                wp_die( 'Elegí un producto publicado del catálogo por ID o SKU.', '', array( 'response' => 400, 'back_link' => true ) );
+            }
+            $meta = GE_WTP_Reorders::FAVORITES_META;
+            $old = get_user_meta( $id, $meta, true );
+            $list = is_array( $old ) ? $old : array();
+            $token = 'woo:' . $pid;
+            if ( ! in_array( $token, $list, true ) ) {
+                if ( count( $list ) >= 100 ) { wp_die( 'La lista ya contiene 100 favoritos.', '', array( 'back_link' => true ) ); }
+                $list[] = $token;
+                if ( ! update_user_meta( $id, $meta, $list, $old ) && ! in_array( $token, GE_WTP_Reorders::favorites( $id ), true ) ) {
+                    wp_die( 'La lista cambió. Volvé a la ficha e intentá nuevamente.', '', array( 'response' => 409, 'back_link' => true ) );
+                }
+            }
         } elseif ( 'preferences' === $section ) {
             $preference = $text( 'delivery_preference' );
             update_user_meta( $id, '_ge_delivery_preference', in_array( $preference, array( 'retiro', 'envio', 'coordinar' ), true ) ? $preference : '' );
@@ -202,6 +226,18 @@ final class GE_WTP_Customer_Workspace {
             <div class="ge-workspace-layout"><aside class="ge-workspace-sidebar">
                 <section class="ge-workspace-panel" id="ge-workspace-identity"><div class="ge-workspace-panel-head"><h2>Identidad y contacto</h2><small>Correo para avisos y acceso al portal</small></div><?php self::form_start( $id, 'identity' ); self::field( 'Correo de contacto y acceso', 'contact_email', $user->user_email, 'email' ); self::field( 'Nombre', 'first_name', $user->first_name ); self::field( 'Apellido', 'last_name', $user->last_name ); self::field( 'WhatsApp', 'whatsapp', get_user_meta( $id, '_ge_whatsapp', true ) ?: get_user_meta( $id, 'billing_phone', true ), 'tel' ); self::field( 'Contacto principal', 'contact_person', get_user_meta( $id, '_ge_contact_person', true ) ); self::form_end(); ?></section>
                 <details class="ge-workspace-panel" id="ge-workspace-payment_policy"><summary>Condiciones de pago</summary><p><?php echo esc_html( GE_WTP_Payment_Policy::label( GE_WTP_Payment_Policy::customer( $id ) ) ); ?></p><p>Se aplican a nuevos trabajos. Los pedidos existentes conservan lo acordado.</p><?php self::form_start( $id, 'payment_policy' ); GE_WTP_Payment_Policy::fields( GE_WTP_Payment_Policy::customer( $id ) ); self::form_end(); ?></details>
+                <details class="ge-workspace-panel" id="ge-workspace-favorites"><summary>Productos guardados en el portal</summary>
+                    <p>Agregá un producto del catálogo a los favoritos de este cliente. Los demás guardados se conservan.</p>
+                    <?php foreach ( GE_WTP_Reorders::favorites( $id ) as $favorite ) :
+                        if ( 0 !== strpos( $favorite, 'woo:' ) ) { continue; }
+                        $product = wc_get_product( absint( substr( $favorite, 4 ) ) );
+                        if ( ! $product || 'publish' !== $product->get_status() ) { continue; } ?>
+                        <p><a href="<?php echo esc_url( $product->get_permalink() ); ?>"><?php echo esc_html( $product->get_name() ); ?></a></p>
+                    <?php endforeach;
+                    self::form_start( $id, 'favorites' );
+                    self::field( 'ID o SKU del producto', 'product_ref', '' );
+                    self::form_end(); ?>
+                </details>
                 <details class="ge-workspace-panel" id="ge-workspace-preferences"><summary>Preferencias</summary><?php self::form_start( $id, 'preferences' ); ?><label>Entrega habitual<select name="delivery_preference"><?php foreach ( array( '' => 'Sin preferencia', 'retiro' => 'Retiro', 'envio' => 'Envío', 'coordinar' => 'Coordinar' ) as $value => $label ) : ?><option value="<?php echo esc_attr( $value ); ?>" <?php selected( get_user_meta( $id, '_ge_delivery_preference', true ), $value ); ?>><?php echo esc_html( $label ); ?></option><?php endforeach; ?></select></label><?php self::form_end(); ?></details>
                 <details class="ge-workspace-panel" id="ge-workspace-internal"><summary>Información interna</summary><p>Solo visible para el equipo.</p><?php self::form_start( $id, 'internal' ); self::field( 'Etiquetas', 'internal_tags', get_user_meta( $id, '_ge_customer_tags', true ) ); ?><label class="ge-field-wide">Notas<textarea name="internal_notes" rows="4"><?php echo esc_textarea( get_user_meta( $id, '_ge_customer_internal_notes', true ) ); ?></textarea></label><?php self::form_end(); ?></details>
             </aside><main class="ge-workspace-main">
