@@ -33,7 +33,7 @@ final class GE_WTP_Internal_Alerts {
     }
     public static function unread($actor) {
         if(class_exists('GE_Organization_Runtime') && !GE_Organization_Runtime::allowed('quotes',false,$actor))return array();
-        $rows=get_posts(array('post_type'=>self::TYPE,'post_status'=>'private','posts_per_page'=>30,'meta_query'=>array(array('key'=>'_ge_read_'.$actor,'compare'=>'NOT EXISTS'))));
+        $rows=get_posts(array('post_type'=>self::TYPE,'post_status'=>'private','posts_per_page'=>-1,'orderby'=>array('date'=>'DESC','ID'=>'DESC'),'meta_query'=>array(array('key'=>'_ge_read_'.$actor,'compare'=>'NOT EXISTS'))));
         return array_values(array_filter($rows,function($p)use($actor){$d=get_post_meta($p->ID,'_ge_alert',true);if(get_post_type($d['entity_ref']??0)==='ge_invoice_case')return GE_WTP_Customer_Invoices::staff($actor);return true;}));
     }
     public static function read() {
@@ -42,13 +42,20 @@ final class GE_WTP_Internal_Alerts {
         if(self::TYPE!==get_post_type($id)){wp_die('Aviso inexistente.');}
         $data=get_post_meta($id,'_ge_alert',true);if(get_post_type($data['entity_ref']??0)==='ge_invoice_case' && !GE_WTP_Customer_Invoices::staff(get_current_user_id())){wp_die('Acceso denegado.','',array('response'=>403));}
         update_post_meta($id,'_ge_read_'.get_current_user_id(),gmdate('c'));
-        wp_safe_redirect(strpos($data['type']??'','crm_mail_')===0?self::url($data):GE_WTP_Staff_Portal::portal_url('requests'));exit;
+        if (!metadata_exists('post',$id,'_ge_read_'.get_current_user_id())) {
+            wp_die('No se pudo guardar la lectura. Volvé a intentarlo.');
+        }
+        $fallback = GE_WTP_Staff_Portal::portal_url('requests');
+        $back = wp_validate_redirect(wp_get_referer(), $fallback);
+        wp_safe_redirect(add_query_arg('ge_alert_seen', '1', $back), 303);
+        exit;
     }
     public static function bell() {
         if(!GE_WTP_Staff_Portal::can_access())return;$rows=self::unread(get_current_user_id());
-        echo '<details class="ge-alert-bell"><summary aria-label="Notificaciones: '.count($rows).' sin leer"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>'.count($rows).'</span></summary><div class="ge-alert-dropdown"><h2>Notificaciones</h2>';
+        echo '<details class="ge-alert-bell"'.(isset($_GET['ge_alert_seen']) ? ' open' : '').'><summary aria-label="Notificaciones: '.count($rows).' sin leer"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>'.count($rows).'</span></summary><div class="ge-alert-dropdown"><h2>Notificaciones</h2>';
         if(!$rows)echo '<p>No tenés avisos pendientes.</p>';
-        foreach($rows as $p){$d=get_post_meta($p->ID,'_ge_alert',true);echo '<article><a href="'.esc_url(self::url($d)).'">'.esc_html($p->post_title).'</a><small>'.esc_html(wp_date('d/m H:i',strtotime($d['created_at']))).'</small><form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="ge_alert_read"><input type="hidden" name="notification_id" value="'.$p->ID.'">';wp_nonce_field('ge_alert_read_'.$p->ID);echo '<button>Marcar leída</button></form></article>';}
+        if (count($rows)>30) echo '<p>Mostrando los 30 avisos más recientes de '.count($rows).' sin leer.</p>';
+        foreach(array_slice($rows,0,30) as $p){$d=get_post_meta($p->ID,'_ge_alert',true);echo '<article><a href="'.esc_url(self::url($d)).'">'.esc_html($p->post_title).'</a><small>'.esc_html(wp_date('d/m H:i',strtotime($d['created_at']))).'</small><form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="ge_alert_read"><input type="hidden" name="notification_id" value="'.$p->ID.'">';wp_nonce_field('ge_alert_read_'.$p->ID);echo '<button>Marcar leída</button></form></article>';}
         echo '<a href="'.esc_url(GE_WTP_Staff_Portal::portal_url('requests')).'">Ver solicitudes</a></div></details>';
     }
 }
